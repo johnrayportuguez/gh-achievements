@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# gh-achievements: show the GitHub achievements a user has earned.
+set -euo pipefail
+
+user="${1:-}"
+if [[ -z "$user" ]]; then
+  user="$(gh api user --jq .login)"
+fi
+
+# The achievements page is the only place GitHub lists them; there is no API.
+page="$(curl -fsSL "https://github.com/${user}?tab=achievements")" || {
+  echo "gh-achievements: could not load the profile of '${user}'" >&2
+  exit 1
+}
+
+# Emit "Name<TAB>tier" for each achievement, in page order, without duplicates.
+earned="$(
+  printf '%s' "$page" |
+    grep -oE 'alt="Achievement: [^"]+"|achievement-tier-label--[a-z]+[^>]*>x[0-9]<' |
+    awk '
+      /^alt=/ {
+        sub(/^alt="Achievement: /, ""); sub(/"$/, "")
+        name = $0
+        if (!(name in tier)) { order[++n] = name; tier[name] = 1 }
+        next
+      }
+      { match($0, /x[0-9]/); tier[name] = substr($0, RSTART + 1, 1) }
+      END { for (i = 1; i <= n; i++) printf "%s\t%s\n", order[i], tier[order[i]] }
+    '
+)"
+
+if [[ -z "$earned" ]]; then
+  echo "${user} has no achievements yet (or has hidden them)."
+  exit 0
+fi
+
+echo "Achievements for ${user}:"
+while IFS=$'\t' read -r name t; do
+  if [[ "$t" -gt 1 ]]; then
+    printf '  %-32s x%s\n' "$name" "$t"
+  else
+    printf '  %s\n' "$name"
+  fi
+done <<<"$earned"
