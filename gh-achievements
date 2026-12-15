@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# gh-achievements: show the GitHub achievements a user has earned.
+# gh-achievements: show the GitHub achievements a user has earned,
+# how close they are to the next tier, and how to earn the rest.
 set -euo pipefail
 
 user="${1:-}"
@@ -7,13 +8,14 @@ if [[ -z "$user" ]]; then
   user="$(gh api user --jq .login)"
 fi
 
-# The achievements page is the only place GitHub lists them; there is no API.
+# --- Earned achievements ------------------------------------------------------
+# The profile's achievements tab is the only place GitHub lists them; there is no API.
 page="$(curl -fsSL "https://github.com/${user}?tab=achievements")" || {
   echo "gh-achievements: could not load the profile of '${user}'" >&2
   exit 1
 }
 
-# Emit "Name<TAB>tier" for each achievement, in page order, without duplicates.
+# "Name<TAB>tier" for each achievement, in page order, without duplicates.
 earned="$(
   printf '%s' "$page" |
     grep -oE 'alt="Achievement: [^"]+"|achievement-tier-label--[a-z]+[^>]*>x[0-9]<' |
@@ -27,18 +29,68 @@ earned="$(
       { match($0, /x[0-9]/); tier[name] = substr($0, RSTART + 1, 1) }
       END { for (i = 1; i <= n; i++) printf "%s\t%s\n", order[i], tier[order[i]] }
     '
-)"
+)" || true
 
-if [[ -z "$earned" ]]; then
-  echo "${user} has no achievements yet (or has hidden them)."
-  exit 0
-fi
+tier_of() { # name -> earned tier, 0 if not earned
+  local t
+  t="$(printf '%s\n' "$earned" | awk -F'\t' -v n="$1" '$1 == n { print $2 }')"
+  echo "${t:-0}"
+}
 
-echo "Achievements for ${user}:"
-while IFS=$'\t' read -r name t; do
-  if [[ "$t" -gt 1 ]]; then
-    printf '  %-32s x%s\n' "$name" "$t"
+# --- Progress counters (public data only) -------------------------------------
+merged_prs="$(gh api -X GET search/issues -f q="author:${user} type:pr is:merged" --jq .total_count 2>/dev/null || echo "?")"
+accepted_answers="$(gh api graphql \
+  -f query='query($l:String!){user(login:$l){repositoryDiscussionComments(onlyAnswers:true){totalCount}}}' \
+  -f l="$user" --jq .data.user.repositoryDiscussionComments.totalCount 2>/dev/null || echo "?")"
+top_stars="$(gh api "users/${user}/repos?type=owner&per_page=100" --paginate \
+  --jq '.[] | select(.fork | not) | .stargazers_count' 2>/dev/null | sort -n | tail -1)"
+top_stars="${top_stars:-0}"
+
+# --- Report ---------------------------------------------------------------------
+# name | tier thresholds (empty = one-time) | current count | unit | how to earn it
+badges=(
+  "Pull Shark|2 16 128 1024|${merged_prs}|merged pull requests|Get pull requests merged, e.g. fixes or docs for projects you use."
+  "Pair Extraordinaire|1 10 24 48|?|co-authored merged PRs|Merge a PR with a 'Co-authored-by: Name <email>' trailer naming a real collaborator."
+  "Galaxy Brain|2 8 16 32|${accepted_answers}|accepted Discussion answers|Answer questions in GitHub Discussions; the asker must mark yours as the answer."
+  "Starstruck|16 128 512 4096|${top_stars}|stars on top repo|Build something people want to star."
+  "Quickdraw||||Close an issue or pull request within 5 minutes of opening it."
+  "YOLO||||Merge a pull request without a review."
+  "Public Sponsor||||Sponsor someone through GitHub Sponsors."
+)
+
+echo "Achievements for ${user}"
+echo
+
+for b in "${badges[@]}"; do
+  IFS='|' read -r name thresholds count unit tip <<<"$b"
+  t="$(tier_of "$name")"
+  if [[ "$t" -gt 0 ]]; then mark="✓"; else mark="·"; fi
+  label="$name"
+  [[ "$t" -gt 1 ]] && label="$name x$t"
+
+  if [[ -z "$thresholds" ]]; then
+    if [[ "$t" -gt 0 ]]; then status="earned"; else status="$tip"; fi
   else
-    printf '  %s\n' "$name"
+    read -r -a steps <<<"$thresholds"
+    if [[ "$t" -ge "${#steps[@]}" ]]; then
+      status="max tier reached"
+    else
+      next="${steps[$t]}"
+      if [[ "$count" == "?" ]]; then
+        status="next tier at ${next} ${unit}"
+      else
+        status="${count}/${next} ${unit} for the next tier"
+      fi
+      [[ "$t" -eq 0 ]] && status="${status}. ${tip}"
+    fi
   fi
-done <<<"$earned"
+  printf '  %s %-24s %s\n' "$mark" "$label" "$status"
+done
+
+# Retired achievements can only be shown, not earned.
+retired="$(printf '%s\n' "$earned" | grep -E '^(Arctic Code Vault Contributor|Mars 2020 Contributor)' | cut -f1 || true)"
+if [[ -n "$retired" ]]; then
+  echo
+  echo "Retired:"
+  printf '%s\n' "$retired" | sed 's/^/  ✓ /'
+fi
