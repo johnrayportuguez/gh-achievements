@@ -3,7 +3,45 @@
 # how close they are to the next tier, and how to earn the rest.
 set -euo pipefail
 
-user="${1:-}"
+usage() {
+  cat <<'EOF'
+Show GitHub achievements, progress toward the next tier, and how to earn the rest.
+
+Usage: gh achievements [<user>] [--json]
+
+Arguments:
+  <user>      GitHub username (default: the signed-in user)
+
+Options:
+  --json      Print machine-readable JSON instead of a table
+  -h, --help  Show this help
+EOF
+}
+
+user=""
+json=false
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h | --help) usage; exit 0 ;;
+    --json) json=true ;;
+    -*) echo "gh-achievements: unknown option '$1'" >&2; usage >&2; exit 2 ;;
+    *)
+      if [[ -n "$user" ]]; then
+        echo "gh-achievements: only one user can be given" >&2
+        exit 2
+      fi
+      user="$1"
+      ;;
+  esac
+  shift
+done
+
+json_str() { # print a JSON string literal
+  local s="${1//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  printf '"%s"' "$s"
+}
+
 if [[ -z "$user" ]]; then
   user="$(gh api user --jq .login)"
 fi
@@ -58,8 +96,8 @@ badges=(
   "Public Sponsor||||Sponsor someone through GitHub Sponsors."
 )
 
-echo "Achievements for ${user}"
-echo
+$json || { echo "Achievements for ${user}"; echo; }
+json_items=()
 
 for b in "${badges[@]}"; do
   IFS='|' read -r name thresholds count unit tip <<<"$b"
@@ -68,6 +106,7 @@ for b in "${badges[@]}"; do
   label="$name"
   [[ "$t" -gt 1 ]] && label="$name x$t"
 
+  next="null"
   if [[ -z "$thresholds" ]]; then
     if [[ "$t" -gt 0 ]]; then status="earned"; else status="$tip"; fi
   else
@@ -84,11 +123,31 @@ for b in "${badges[@]}"; do
       [[ "$t" -eq 0 ]] && status="${status}. ${tip}"
     fi
   fi
-  printf '  %s %-24s %s\n' "$mark" "$label" "$status"
+  if $json; then
+    jcount="null"
+    [[ -n "$count" && "$count" != "?" ]] && jcount="$count"
+    json_items+=("$(printf '{"name":%s,"tier":%s,"count":%s,"next_tier_at":%s,"tip":%s}' \
+      "$(json_str "$name")" "$t" "$jcount" "$next" "$(json_str "$tip")")")
+  else
+    printf '  %s %-24s %s\n' "$mark" "$label" "$status"
+  fi
 done
 
 # Retired achievements can only be shown, not earned.
 retired="$(printf '%s\n' "$earned" | grep -E '^(Arctic Code Vault Contributor|Mars 2020 Contributor)' | cut -f1 || true)"
+
+if $json; then
+  retired_items=()
+  while IFS= read -r r; do
+    [[ -n "$r" ]] && retired_items+=("$(json_str "$r")")
+  done <<<"$retired"
+  printf '{"user":%s,"achievements":[%s],"retired":[%s]}\n' \
+    "$(json_str "$user")" \
+    "$(IFS=,; echo "${json_items[*]}")" \
+    "$(IFS=,; echo "${retired_items[*]:-}")"
+  exit 0
+fi
+
 if [[ -n "$retired" ]]; then
   echo
   echo "Retired:"
