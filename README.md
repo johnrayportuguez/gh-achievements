@@ -2,17 +2,22 @@
 
 A [GitHub CLI](https://cli.github.com) extension that shows the GitHub achievements a user has earned, how close they are to the next tier, and how to earn the ones they're missing.
 
+GitHub's profile only shows the badges you already have. This tells you what's next.
+
+## Install
+
 ```bash
 gh extension install johnrayportuguez/gh-achievements
+```
+
+Needs `gh` (signed in), `curl` and `awk`.
+
+## Usage
+
+```bash
 gh achievements            # your own achievements
 gh achievements octocat    # someone else's
 gh achievements --json     # machine-readable output
-```
-
-The JSON output works well in scripts, for example to show your next Pull Shark goal:
-
-```bash
-gh achievements --json | jq -r '.achievements[] | select(.name == "Pull Shark") | "\(.count)/\(.next_tier_at)"'
 ```
 
 ```
@@ -24,3 +29,32 @@ Achievements for octocat
   ✓ Quickdraw                earned
   · YOLO                     Merge a pull request without a review.
 ```
+
+The JSON output works well in scripts, for example to show your next Pull Shark goal:
+
+```bash
+gh achievements --json | jq -r '.achievements[] | select(.name == "Pull Shark") | "\(.count)/\(.next_tier_at)"'
+```
+
+## Tiers
+
+| Achievement | How to earn it | Tiers |
+|---|---|---|
+| Pull Shark | Merged pull requests | 2, 16, 128, 1024 |
+| Pair Extraordinaire | Merged PRs with a co-author | 1, 10, 24, 48 |
+| Galaxy Brain | Accepted answers in Discussions | 2, 8, 16, 32 |
+| Starstruck | Stars on one of your repos | 16, 128, 512, 4096 |
+| Quickdraw | Close an issue or PR within 5 minutes of opening it | once |
+| YOLO | Merge a PR without a review | once |
+| Public Sponsor | Sponsor someone through GitHub Sponsors | once |
+
+## How it works
+
+- **Earned badges and tiers** come from the user's public achievements page, because GitHub has no API for them. If GitHub changes that page, this part may break; please open an issue.
+- **Progress counts** come from the GitHub API and are approximate: merged PRs from search, accepted answers from GraphQL, and the most-starred repo the user owns. Co-authored PRs can't be counted through the API, so Pair Extraordinaire only shows its next threshold.
+- GitHub can take a while to award a badge, so a count can pass a threshold before the badge appears.
+- Users who hide achievements in their profile settings show none.
+
+## License
+
+MIT

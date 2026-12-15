@@ -77,6 +77,7 @@ tier_of() { # name -> earned tier, 0 if not earned
 
 # --- Progress counters (public data only) -------------------------------------
 merged_prs="$(gh api -X GET search/issues -f q="author:${user} type:pr is:merged" --jq .total_count 2>/dev/null || echo "?")"
+# shellcheck disable=SC2016 # $l is a GraphQL variable, not a shell one
 accepted_answers="$(gh api graphql \
   -f query='query($l:String!){user(login:$l){repositoryDiscussionComments(onlyAnswers:true){totalCount}}}' \
   -f l="$user" --jq .data.user.repositoryDiscussionComments.totalCount 2>/dev/null || echo "?")"
