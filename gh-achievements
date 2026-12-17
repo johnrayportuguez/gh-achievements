@@ -40,6 +40,11 @@ parse_earned() {
     '
 }
 
+# GitHub usernames: 1-39 letters, digits or single hyphens, not starting or ending with one.
+valid_username() {
+  [[ ${#1} -le 39 && "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9]|-[A-Za-z0-9])*$ ]]
+}
+
 tier_of() { # name -> earned tier, 0 if not earned
   local t
   t="$(printf '%s\n' "$earned" | awk -F'\t' -v n="$1" '$1 == n { print $2 }')"
@@ -66,17 +71,35 @@ main() {
   done
 
   if [[ -z "$user" ]]; then
-    user="$(gh api user --jq .login)"
+    user="$(gh api user --jq .login 2>/dev/null)" || {
+      echo "gh-achievements: not signed in. Run 'gh auth login', or pass a username." >&2
+      exit 1
+    }
+  fi
+  if ! valid_username "$user"; then
+    echo "gh-achievements: '${user}' is not a valid GitHub username" >&2
+    exit 2
   fi
 
   # --- Earned achievements ------------------------------------------------------
   # The profile's achievements tab is the only place GitHub lists them; there is no API.
-  page="$(curl -fsSL "https://github.com/${user}?tab=achievements")" || {
-    echo "gh-achievements: could not load the profile of '${user}'" >&2
+  page_file="$(mktemp)"
+  trap 'rm -f "$page_file"' EXIT
+  http_status="$(curl -sSL -o "$page_file" -w '%{http_code}' "https://github.com/${user}?tab=achievements")" || {
+    echo "gh-achievements: could not reach github.com. Check your connection." >&2
     exit 1
   }
+  case "$http_status" in
+    200) ;;
+    404) echo "gh-achievements: no GitHub user named '${user}'" >&2; exit 1 ;;
+    429) echo "gh-achievements: github.com is rate-limiting requests. Try again in a minute." >&2; exit 1 ;;
+    *) echo "gh-achievements: github.com returned HTTP ${http_status} for '${user}'" >&2; exit 1 ;;
+  esac
 
-  earned="$(printf '%s' "$page" | parse_earned)" || true
+  earned="$(parse_earned <"$page_file")" || true
+  if [[ -z "$earned" ]] && ! $json; then
+    echo "No achievements shown for ${user}: none earned yet, or hidden in their profile settings." >&2
+  fi
 
   # --- Progress counters (public data only) -------------------------------------
   merged_prs="$(gh api -X GET search/issues -f q="author:${user} type:pr is:merged" --jq .total_count 2>/dev/null || echo "?")"
