@@ -18,45 +18,16 @@ Options:
 EOF
 }
 
-user=""
-json=false
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    -h | --help) usage; exit 0 ;;
-    --json) json=true ;;
-    -*) echo "gh-achievements: unknown option '$1'" >&2; usage >&2; exit 2 ;;
-    *)
-      if [[ -n "$user" ]]; then
-        echo "gh-achievements: only one user can be given" >&2
-        exit 2
-      fi
-      user="$1"
-      ;;
-  esac
-  shift
-done
-
 json_str() { # print a JSON string literal
   local s="${1//\\/\\\\}"
   s="${s//\"/\\\"}"
   printf '"%s"' "$s"
 }
 
-if [[ -z "$user" ]]; then
-  user="$(gh api user --jq .login)"
-fi
-
-# --- Earned achievements ------------------------------------------------------
-# The profile's achievements tab is the only place GitHub lists them; there is no API.
-page="$(curl -fsSL "https://github.com/${user}?tab=achievements")" || {
-  echo "gh-achievements: could not load the profile of '${user}'" >&2
-  exit 1
-}
-
-# "Name<TAB>tier" for each achievement, in page order, without duplicates.
-earned="$(
-  printf '%s' "$page" |
-    grep -oE 'alt="Achievement: [^"]+"|achievement-tier-label--[a-z]+[^>]*>x[0-9]<' |
+# Read an achievements page on stdin; print "Name<TAB>tier" for each
+# achievement, in page order, without duplicates.
+parse_earned() {
+  grep -oE 'alt="Achievement: [^"]+"|achievement-tier-label--[a-z]+[^>]*>x[0-9]<' |
     awk '
       /^alt=/ {
         sub(/^alt="Achievement: /, ""); sub(/"$/, "")
@@ -67,7 +38,7 @@ earned="$(
       { match($0, /x[0-9]/); tier[name] = substr($0, RSTART + 1, 1) }
       END { for (i = 1; i <= n; i++) printf "%s\t%s\n", order[i], tier[order[i]] }
     '
-)" || true
+}
 
 tier_of() { # name -> earned tier, 0 if not earned
   local t
@@ -75,82 +46,120 @@ tier_of() { # name -> earned tier, 0 if not earned
   echo "${t:-0}"
 }
 
-# --- Progress counters (public data only) -------------------------------------
-merged_prs="$(gh api -X GET search/issues -f q="author:${user} type:pr is:merged" --jq .total_count 2>/dev/null || echo "?")"
-# shellcheck disable=SC2016 # $l is a GraphQL variable, not a shell one
-accepted_answers="$(gh api graphql \
-  -f query='query($l:String!){user(login:$l){repositoryDiscussionComments(onlyAnswers:true){totalCount}}}' \
-  -f l="$user" --jq .data.user.repositoryDiscussionComments.totalCount 2>/dev/null || echo "?")"
-top_stars="$(gh api "users/${user}/repos?type=owner&per_page=100" --paginate \
-  --jq '.[] | select(.fork | not) | .stargazers_count' 2>/dev/null | sort -n | tail -1)"
-top_stars="${top_stars:-0}"
+main() {
+  user=""
+  json=false
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -h | --help) usage; exit 0 ;;
+      --json) json=true ;;
+      -*) echo "gh-achievements: unknown option '$1'" >&2; usage >&2; exit 2 ;;
+      *)
+        if [[ -n "$user" ]]; then
+          echo "gh-achievements: only one user can be given" >&2
+          exit 2
+        fi
+        user="$1"
+        ;;
+    esac
+    shift
+  done
 
-# --- Report ---------------------------------------------------------------------
-# name | tier thresholds (empty = one-time) | current count | unit | how to earn it
-badges=(
-  "Pull Shark|2 16 128 1024|${merged_prs}|merged pull requests|Get pull requests merged, e.g. fixes or docs for projects you use."
-  "Pair Extraordinaire|1 10 24 48|?|co-authored merged PRs|Merge a PR with a 'Co-authored-by: Name <email>' trailer naming a real collaborator."
-  "Galaxy Brain|2 8 16 32|${accepted_answers}|accepted Discussion answers|Answer questions in GitHub Discussions; the asker must mark yours as the answer."
-  "Starstruck|16 128 512 4096|${top_stars}|stars on top repo|Build something people want to star."
-  "Quickdraw||||Close an issue or pull request within 5 minutes of opening it."
-  "YOLO||||Merge a pull request without a review."
-  "Public Sponsor||||Sponsor someone through GitHub Sponsors."
-)
+  if [[ -z "$user" ]]; then
+    user="$(gh api user --jq .login)"
+  fi
 
-$json || { echo "Achievements for ${user}"; echo; }
-json_items=()
+  # --- Earned achievements ------------------------------------------------------
+  # The profile's achievements tab is the only place GitHub lists them; there is no API.
+  page="$(curl -fsSL "https://github.com/${user}?tab=achievements")" || {
+    echo "gh-achievements: could not load the profile of '${user}'" >&2
+    exit 1
+  }
 
-for b in "${badges[@]}"; do
-  IFS='|' read -r name thresholds count unit tip <<<"$b"
-  t="$(tier_of "$name")"
-  if [[ "$t" -gt 0 ]]; then mark="✓"; else mark="·"; fi
-  label="$name"
-  [[ "$t" -gt 1 ]] && label="$name x$t"
+  earned="$(printf '%s' "$page" | parse_earned)" || true
 
-  next="null"
-  if [[ -z "$thresholds" ]]; then
-    if [[ "$t" -gt 0 ]]; then status="earned"; else status="$tip"; fi
-  else
-    read -r -a steps <<<"$thresholds"
-    if [[ "$t" -ge "${#steps[@]}" ]]; then
-      status="max tier reached"
+  # --- Progress counters (public data only) -------------------------------------
+  merged_prs="$(gh api -X GET search/issues -f q="author:${user} type:pr is:merged" --jq .total_count 2>/dev/null || echo "?")"
+  # shellcheck disable=SC2016 # $l is a GraphQL variable, not a shell one
+  accepted_answers="$(gh api graphql \
+    -f query='query($l:String!){user(login:$l){repositoryDiscussionComments(onlyAnswers:true){totalCount}}}' \
+    -f l="$user" --jq .data.user.repositoryDiscussionComments.totalCount 2>/dev/null || echo "?")"
+  top_stars="$(gh api "users/${user}/repos?type=owner&per_page=100" --paginate \
+    --jq '.[] | select(.fork | not) | .stargazers_count' 2>/dev/null | sort -n | tail -1)"
+  top_stars="${top_stars:-0}"
+
+  # --- Report ---------------------------------------------------------------------
+  # name | tier thresholds (empty = one-time) | current count | unit | how to earn it
+  badges=(
+    "Pull Shark|2 16 128 1024|${merged_prs}|merged pull requests|Get pull requests merged, e.g. fixes or docs for projects you use."
+    "Pair Extraordinaire|1 10 24 48|?|co-authored merged PRs|Merge a PR with a 'Co-authored-by: Name <email>' trailer naming a real collaborator."
+    "Galaxy Brain|2 8 16 32|${accepted_answers}|accepted Discussion answers|Answer questions in GitHub Discussions; the asker must mark yours as the answer."
+    "Starstruck|16 128 512 4096|${top_stars}|stars on top repo|Build something people want to star."
+    "Quickdraw||||Close an issue or pull request within 5 minutes of opening it."
+    "YOLO||||Merge a pull request without a review."
+    "Public Sponsor||||Sponsor someone through GitHub Sponsors."
+  )
+
+  $json || { echo "Achievements for ${user}"; echo; }
+  json_items=()
+
+  for b in "${badges[@]}"; do
+    IFS='|' read -r name thresholds count unit tip <<<"$b"
+    t="$(tier_of "$name")"
+    if [[ "$t" -gt 0 ]]; then mark="✓"; else mark="·"; fi
+    label="$name"
+    [[ "$t" -gt 1 ]] && label="$name x$t"
+
+    next="null"
+    if [[ -z "$thresholds" ]]; then
+      if [[ "$t" -gt 0 ]]; then status="earned"; else status="$tip"; fi
     else
-      next="${steps[$t]}"
-      if [[ "$count" == "?" ]]; then
-        status="next tier at ${next} ${unit}"
+      read -r -a steps <<<"$thresholds"
+      if [[ "$t" -ge "${#steps[@]}" ]]; then
+        status="max tier reached"
       else
-        status="${count}/${next} ${unit} for the next tier"
+        next="${steps[$t]}"
+        if [[ "$count" == "?" ]]; then
+          status="next tier at ${next} ${unit}"
+        else
+          status="${count}/${next} ${unit} for the next tier"
+        fi
+        [[ "$t" -eq 0 ]] && status="${status}. ${tip}"
       fi
-      [[ "$t" -eq 0 ]] && status="${status}. ${tip}"
     fi
-  fi
+    if $json; then
+      jcount="null"
+      [[ -n "$count" && "$count" != "?" ]] && jcount="$count"
+      json_items+=("$(printf '{"name":%s,"tier":%s,"count":%s,"next_tier_at":%s,"tip":%s}' \
+        "$(json_str "$name")" "$t" "$jcount" "$next" "$(json_str "$tip")")")
+    else
+      printf '  %s %-24s %s\n' "$mark" "$label" "$status"
+    fi
+  done
+
+  # Retired achievements can only be shown, not earned.
+  retired="$(printf '%s\n' "$earned" | grep -E '^(Arctic Code Vault Contributor|Mars 2020 Contributor)' | cut -f1 || true)"
+
   if $json; then
-    jcount="null"
-    [[ -n "$count" && "$count" != "?" ]] && jcount="$count"
-    json_items+=("$(printf '{"name":%s,"tier":%s,"count":%s,"next_tier_at":%s,"tip":%s}' \
-      "$(json_str "$name")" "$t" "$jcount" "$next" "$(json_str "$tip")")")
-  else
-    printf '  %s %-24s %s\n' "$mark" "$label" "$status"
+    retired_items=()
+    while IFS= read -r r; do
+      [[ -n "$r" ]] && retired_items+=("$(json_str "$r")")
+    done <<<"$retired"
+    printf '{"user":%s,"achievements":[%s],"retired":[%s]}\n' \
+      "$(json_str "$user")" \
+      "$(IFS=,; echo "${json_items[*]}")" \
+      "$(IFS=,; echo "${retired_items[*]:-}")"
+    return 0
   fi
-done
 
-# Retired achievements can only be shown, not earned.
-retired="$(printf '%s\n' "$earned" | grep -E '^(Arctic Code Vault Contributor|Mars 2020 Contributor)' | cut -f1 || true)"
+  if [[ -n "$retired" ]]; then
+    echo
+    echo "Retired:"
+    printf '%s\n' "$retired" | sed 's/^/  ✓ /'
+  fi
+}
 
-if $json; then
-  retired_items=()
-  while IFS= read -r r; do
-    [[ -n "$r" ]] && retired_items+=("$(json_str "$r")")
-  done <<<"$retired"
-  printf '{"user":%s,"achievements":[%s],"retired":[%s]}\n' \
-    "$(json_str "$user")" \
-    "$(IFS=,; echo "${json_items[*]}")" \
-    "$(IFS=,; echo "${retired_items[*]:-}")"
-  exit 0
-fi
-
-if [[ -n "$retired" ]]; then
-  echo
-  echo "Retired:"
-  printf '%s\n' "$retired" | sed 's/^/  ✓ /'
+# Allow the functions to be sourced by tests without running anything.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
 fi

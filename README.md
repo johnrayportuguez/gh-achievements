@@ -55,6 +55,16 @@ gh achievements --json | jq -r '.achievements[] | select(.name == "Pull Shark") 
 - GitHub can take a while to award a badge, so a count can pass a threshold before the badge appears.
 - Users who hide achievements in their profile settings show none.
 
+## Development
+
+Run the offline tests (no network needed):
+
+```bash
+tests/run.sh
+```
+
+CI runs them along with ShellCheck on every pull request.
+
 ## License
 
 MIT
