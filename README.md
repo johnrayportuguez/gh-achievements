@@ -18,6 +18,7 @@ Needs `gh` (signed in), `curl` and `awk`.
 gh achievements            # your own achievements
 gh achievements octocat    # someone else's
 gh achievements --json     # machine-readable output
+gh achievements --markdown # Markdown table for a profile README
 ```
 
 ```
@@ -35,6 +36,54 @@ The JSON output works well in scripts, for example to show your next Pull Shark 
 ```bash
 gh achievements --json | jq -r '.achievements[] | select(.name == "Pull Shark") | "\(.count)/\(.next_tier_at)"'
 ```
+
+## Show your progress on your profile
+
+Add these two lines to the README of your profile repo (the repo named after your username):
+
+```html
+<!-- achievements:start -->
+<!-- achievements:end -->
+```
+
+Then add `.github/workflows/achievements.yml` to the same repo. It refreshes the table every day:
+
+```yaml
+name: Update achievements
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render achievements
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh extension install johnrayportuguez/gh-achievements
+          gh achievements "${{ github.repository_owner }}" --markdown > /tmp/achievements.md
+          awk 'FNR==NR { block = block $0 "\n"; next }
+            /<!-- achievements:start -->/ { print; printf "%s", block; skip = 1; next }
+            /<!-- achievements:end -->/ { skip = 0 }
+            !skip' /tmp/achievements.md README.md > /tmp/README.md
+          mv /tmp/README.md README.md
+      - name: Commit if changed
+        run: |
+          git diff --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Update achievements"
+          git push
+```
+
+The username is passed explicitly because the workflow's token can't look up "the signed-in user".
 
 ## Tiers
 
