@@ -33,6 +33,13 @@ check "parse_earned prints nothing for a page without badges" "" \
 check "json_str escapes quotes and backslashes" '"say \"hi\" \\ bye"' \
   "$(json_str 'say "hi" \ bye')"
 
+for name in octocat a mona-lisa user123 "$(printf 'a%.0s' {1..39})"; do
+  check "valid_username accepts '${name:0:12}'" "yes" "$(valid_username "$name" && echo yes || echo no)"
+done
+for name in "" -mona mona- mona--lisa "mona lisa" "a/b" "x?tab=1" "$(printf 'a%.0s' {1..40})"; do
+  check "valid_username rejects '${name:0:12}'" "no" "$(valid_username "$name" && echo yes || echo no)"
+done
+
 if [[ "$failures" -gt 0 ]]; then
   echo "$failures test(s) failed"
   exit 1
