@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# shellcheck source=../gh-achievements
+# shellcheck source=gh-achievements
 source ./gh-achievements
 
 failures=0
