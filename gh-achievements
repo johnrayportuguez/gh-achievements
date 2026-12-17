@@ -15,6 +15,7 @@ Arguments:
 Options:
   --json      Print machine-readable JSON instead of a table
   --markdown  Print a Markdown table, e.g. for a profile README
+  --no-color  Plain text, even in a terminal (also: NO_COLOR=1)
   -h, --help  Show this help
 EOF
 }
@@ -55,11 +56,13 @@ tier_of() { # name -> earned tier, 0 if not earned
 main() {
   user=""
   format=text
+  color=auto
   while [[ $# -gt 0 ]]; do
     case "$1" in
       -h | --help) usage; exit 0 ;;
       --json) format=json ;;
       --markdown) format=markdown ;;
+      --no-color) color=false ;;
       -*) echo "gh-achievements: unknown option '$1'" >&2; usage >&2; exit 2 ;;
       *)
         if [[ -n "$user" ]]; then
@@ -126,7 +129,15 @@ main() {
   )
 
   case "$format" in
-    text) printf 'Achievements for %s\n\n' "$user" ;;
+    text)
+      # Color only for a terminal, unless turned off (https://no-color.org).
+      if [[ "$color" == auto && -t 1 && -z "${NO_COLOR:-}" && -n "${TERM:-}" && "${TERM:-}" != dumb ]]; then
+        c_on=$'\e[32m' c_dim=$'\e[2m' c_bold=$'\e[1m' c_off=$'\e[0m'
+      else
+        c_on="" c_dim="" c_bold="" c_off=""
+      fi
+      printf '%sAchievements for %s%s\n\n' "$c_bold" "$user" "$c_off"
+      ;;
     markdown)
       printf '### GitHub achievements for [@%s](https://github.com/%s)\n\n' "$user" "$user"
       printf '| | Achievement | Progress |\n|---|---|---|\n'
@@ -165,8 +176,10 @@ main() {
         "$(json_str "$name")" "$t" "$jcount" "$next" "$(json_str "$tip")")")
     elif [[ "$format" == markdown ]]; then
       printf '| %s | %s | %s |\n' "$mark" "$label" "${status//|/\\|}"
+    elif [[ "$t" -gt 0 ]]; then
+      printf '  %s%s %-24s%s %s\n' "$c_on" "$mark" "$label" "$c_off" "$status"
     else
-      printf '  %s %-24s %s\n' "$mark" "$label" "$status"
+      printf '  %s%s %-24s %s%s\n' "$c_dim" "$mark" "$label" "$status" "$c_off"
     fi
   done
 
@@ -193,7 +206,7 @@ main() {
   elif [[ -n "$retired" ]]; then
     echo
     echo "Retired:"
-    printf '%s\n' "$retired" | sed 's/^/  ✓ /'
+    printf '%s\n' "$retired" | sed "s/^/  ${c_on}✓ /; s/\$/${c_off}/"
   fi
 }
 

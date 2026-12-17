@@ -21,6 +21,8 @@ gh achievements --json     # machine-readable output
 gh achievements --markdown # Markdown table for a profile README
 ```
 
+In a terminal, earned badges are shown in green. Color is turned off when the output is piped, with `--no-color`, or when `NO_COLOR` is set.
+
 ```
 Achievements for octocat
 
