@@ -114,7 +114,7 @@ Run the offline tests (no network needed):
 tests/run.sh
 ```
 
-CI runs them along with ShellCheck on every pull request.
+CI runs them along with ShellCheck on every pull request. See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
 
 ## License
 
