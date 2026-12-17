@@ -7,13 +7,14 @@ usage() {
   cat <<'EOF'
 Show GitHub achievements, progress toward the next tier, and how to earn the rest.
 
-Usage: gh achievements [<user>] [--json]
+Usage: gh achievements [<user>] [--json | --markdown]
 
 Arguments:
   <user>      GitHub username (default: the signed-in user)
 
 Options:
   --json      Print machine-readable JSON instead of a table
+  --markdown  Print a Markdown table, e.g. for a profile README
   -h, --help  Show this help
 EOF
 }
@@ -53,11 +54,12 @@ tier_of() { # name -> earned tier, 0 if not earned
 
 main() {
   user=""
-  json=false
+  format=text
   while [[ $# -gt 0 ]]; do
     case "$1" in
       -h | --help) usage; exit 0 ;;
-      --json) json=true ;;
+      --json) format=json ;;
+      --markdown) format=markdown ;;
       -*) echo "gh-achievements: unknown option '$1'" >&2; usage >&2; exit 2 ;;
       *)
         if [[ -n "$user" ]]; then
@@ -97,7 +99,7 @@ main() {
   esac
 
   earned="$(parse_earned <"$page_file")" || true
-  if [[ -z "$earned" ]] && ! $json; then
+  if [[ -z "$earned" && "$format" == text ]]; then
     echo "No achievements shown for ${user}: none earned yet, or hidden in their profile settings." >&2
   fi
 
@@ -123,7 +125,13 @@ main() {
     "Public Sponsor||||Sponsor someone through GitHub Sponsors."
   )
 
-  $json || { echo "Achievements for ${user}"; echo; }
+  case "$format" in
+    text) printf 'Achievements for %s\n\n' "$user" ;;
+    markdown)
+      printf '### GitHub achievements for [@%s](https://github.com/%s)\n\n' "$user" "$user"
+      printf '| | Achievement | Progress |\n|---|---|---|\n'
+      ;;
+  esac
   json_items=()
 
   for b in "${badges[@]}"; do
@@ -150,11 +158,13 @@ main() {
         [[ "$t" -eq 0 ]] && status="${status}. ${tip}"
       fi
     fi
-    if $json; then
+    if [[ "$format" == json ]]; then
       jcount="null"
       [[ -n "$count" && "$count" != "?" ]] && jcount="$count"
       json_items+=("$(printf '{"name":%s,"tier":%s,"count":%s,"next_tier_at":%s,"tip":%s}' \
         "$(json_str "$name")" "$t" "$jcount" "$next" "$(json_str "$tip")")")
+    elif [[ "$format" == markdown ]]; then
+      printf '| %s | %s | %s |\n' "$mark" "$label" "${status//|/\\|}"
     else
       printf '  %s %-24s %s\n' "$mark" "$label" "$status"
     fi
@@ -163,7 +173,7 @@ main() {
   # Retired achievements can only be shown, not earned.
   retired="$(printf '%s\n' "$earned" | grep -E '^(Arctic Code Vault Contributor|Mars 2020 Contributor)' | cut -f1 || true)"
 
-  if $json; then
+  if [[ "$format" == json ]]; then
     retired_items=()
     while IFS= read -r r; do
       [[ -n "$r" ]] && retired_items+=("$(json_str "$r")")
@@ -175,7 +185,12 @@ main() {
     return 0
   fi
 
-  if [[ -n "$retired" ]]; then
+  if [[ "$format" == markdown ]]; then
+    if [[ -n "$retired" ]]; then
+      printf '%s\n' "$retired" | sed 's/.*/| ✓ | & | retired |/'
+    fi
+    printf '\n<sub>Generated with [gh-achievements](https://github.com/johnrayportuguez/gh-achievements)</sub>\n'
+  elif [[ -n "$retired" ]]; then
     echo
     echo "Retired:"
     printf '%s\n' "$retired" | sed 's/^/  ✓ /'
